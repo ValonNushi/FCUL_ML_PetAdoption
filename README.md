@@ -102,7 +102,3 @@ Key findings:
 - Random Forest and Logistic Regression are statistically tied on the binary task. **Accuracy is misleading**: k-NN looks competitive on accuracy but misses most non-adopted pets.
 - Classes 2 and 3 (8–30 vs 31–90 days) are hardly separable with these features. The 3-class formulation is more learnable and more useful in practice.
 - **Specialised cat/dog models do not help** for the strong models (changes within fold-to-fold noise); only Gaussian NB benefits consistently.
-
-## Deadline and submission
-
-Upload to Moodle before the end of **22 December 2026** as `AA20262785.zip` (notebook + HTML export with all outputs + any other required files).
