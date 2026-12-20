@@ -88,7 +88,7 @@ Run the notebook from the project folder (it imports `src/` and reads `data/`). 
 - The groups differ a little in speed (27–40 % adopted within a week; Cramér's V 0.087, 0.056 with one pet per rescuer), but **no clustering reproduces the speed classes** (ARI, NMI ≈ 0.01).
 - Our own task, segmenting the 5 595 rescuers by how they list pets, gives segments with adoption rates from 57.5 % to 81.6 %. The association with adoption is clear, but for the speed of adopted pets the segments are no more informative than the pet clusters, and all of these associations are observational.
 
-Final Conclusion Connecting Supervised and Unsupervised Learning
+**Final Conclusion Connecting Supervised and Unsupervised Learning
 
 One of the most relevant findings of this project is the consistency between the supervised and unsupervised results.
 Supervised learning identified predictive information distributed across animal, listing and rescuer characteristics. However, the moderate predictive performance, particularly for adoption speed, suggests that the available features capture only part of the adoption process.
