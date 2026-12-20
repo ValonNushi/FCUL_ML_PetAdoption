@@ -87,3 +87,12 @@ Run the notebook from the project folder (it imports `src/` and reads `data/`). 
 - Adopted pets form six soft groups (K-Means, k = 6; silhouette 0.14), confirmed by a Gaussian mixture (ARI 0.81) and Ward clustering (ARI 0.61), and stable on random subsamples (mean ARI 0.82).
 - The groups differ a little in speed (27–40 % adopted within a week; Cramér's V 0.087, 0.056 with one pet per rescuer), but **no clustering reproduces the speed classes** (ARI, NMI ≈ 0.01).
 - Our own task, segmenting the 5 595 rescuers by how they list pets, gives segments with adoption rates from 57.5 % to 81.6 %. The association with adoption is clear, but for the speed of adopted pets the segments are no more informative than the pet clusters, and all of these associations are observational.
+
+##Final Conclusion Connecting Supervised and Unsupervised Learning
+
+One of the most relevant findings of this project is the consistency between the supervised and unsupervised results.
+Supervised learning identified predictive information distributed across animal, listing and rescuer characteristics. However, the moderate predictive performance, particularly for adoption speed, suggests that the available features capture only part of the adoption process.
+Unsupervised learning supports this interpretation. Although animals can be grouped into recognisable profiles, these profiles do not naturally reproduce adoption speed categories.
+The rescuer-related findings provide an additional connection between both approaches. Rescuer size emerged as an important predictive feature in supervised learning, while rescuer segmentation revealed groups with noticeably different adoption rates.
+Together, these results suggest that adoption should not be understood exclusively as a consequence of an animal's individual characteristics. It is a broader process involving the animal, its presentation, the rescuer and potentially other contextual factors that are not captured in the dataset.
+Nevertheless, these relationships are associative rather than causal. Higher adoption rates within particular rescuer segments do not establish that belonging to those segments directly causes better adoption outcomes.
