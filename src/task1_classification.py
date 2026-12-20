@@ -12,7 +12,11 @@ Contents
     dummy_baselines()       -> the floor every model must beat
     MODELS / tune()         -> 5 classifiers and their hyper-parameter grids
     compare()               -> final cross-validated comparison
-    specialised_models()    -> cat-only and dog-only models vs the general one
+    specialised_same_folds()-> cat-only and dog-only models vs the general one
+    nested_cv()             -> nested cross-validation (tuning inside each outer fold)
+    corrected_ttest()       -> Nadeau & Bengio corrected resampled t-test
+    holm()                  -> Holm correction for multiple comparisons
+    without_feature()       -> same pipelines without one feature (ablation)
     plot_*()                -> figures used in the notebook
 
 Every model is a Pipeline (preprocessor + classifier), so scaling, imputation
@@ -246,35 +250,8 @@ def per_class_recall(oof, y, class_names):
 # =============================================================================
 # 5. Specialised models for cats and dogs
 # =============================================================================
-def specialised_models(X, targets, groups, is_dog, best_by_task, oof_by_task):
-    """Compare general and species-specific models on the SAME pets.
-
-    general     -> out-of-fold predictions of the model trained on all pets,
-                   scored on dogs only / cats only;
-    specialised -> same pipeline and hyper-parameters, trained and validated
-                   on one species only (no re-tuning, so any difference comes
-                   from the data, not from extra tuning). 'Type' is constant
-                   inside a species, so it is removed from the preprocessor.
-    """
-    bin_no_type = [b for b in BINARY if b != "Type"]
-    rows = []
-    for tname, y in targets.items():
-        key = "roc_auc" if tname == TASK_BIN else "qwk"
-        for species, mask in [("Dogs", is_dog), ("Cats", ~is_dog)]:
-            Xs, ys, gs = X[mask].reset_index(drop=True), y[mask], groups[mask]
-            for name, est in best_by_task[tname].items():
-                spec = clone(est).set_params(prep=make_preprocessor(bin_no_type))
-                folds, _, _ = evaluate(spec, Xs, ys, gs)
-                gen_pred, gen_proba = oof_by_task[tname][name]
-                gen = fold_metrics(ys, gen_pred[mask], gen_proba[mask], len(np.unique(y)))
-                rows.append({"task": tname, "species": species, "model": name,
-                             "F1 macro (general)": gen["f1_macro"],
-                             "F1 macro (specialised)": folds.f1_macro.mean(),
-                             f"{key} (general)": gen[key],
-                             f"{key} (specialised)": folds[key].mean()})
-    out = pd.DataFrame(rows)
-    out["Δ F1 macro"] = out["F1 macro (specialised)"] - out["F1 macro (general)"]
-    return out
+# See specialised_same_folds() in section 7: general and species-specific models
+# are compared on the same test pets, folds and metric computation.
 
 
 # =============================================================================
@@ -333,3 +310,123 @@ def plot_roc(oof, y):
            title="ROC curves (out-of-fold)")
     ax.legend(fontsize=8, frameon=False)
     plt.show()
+
+
+# =============================================================================
+# 7. Additional checks added after the internal review
+# =============================================================================
+from scipy import stats
+from sklearn.model_selection import StratifiedGroupKFold as _SGKF
+
+from .task0_preprocessing import NUMERIC
+
+
+def nested_cv(X, y, groups, models=MODELS, outer=CV, inner_splits=3):
+    """Nested cross-validation (Varma & Simon, 2006; Cawley & Talbot, 2010).
+
+    For every OUTER fold, the grid search runs only on the outer training part
+    (with its own grouped inner folds); the selected model is then scored on
+    the outer test fold, which played no part in choosing the hyper-parameters.
+    Returns a DataFrame with one row per (model, outer fold).
+    """
+    n_classes = len(np.unique(y))
+    rows = []
+    for k, (tr, te) in enumerate(outer.split(X, y, groups)):
+        inner = _SGKF(n_splits=inner_splits, shuffle=True, random_state=SEED + k)
+        for name, (clf, grid) in models.items():
+            gs = GridSearchCV(Pipeline([("prep", make_preprocessor()), ("clf", clf)]), grid,
+                              scoring="f1_macro", cv=inner, n_jobs=1)
+            gs.fit(X.iloc[tr], y[tr], groups=groups[tr])
+            pred = gs.predict(X.iloc[te])
+            proba = gs.predict_proba(X.iloc[te])
+            chosen = {p.replace("clf__", ""): v for p, v in gs.best_params_.items()}
+            rows.append({"model": name, "fold": k + 1, "chosen": str(chosen),
+                         **fold_metrics(y[te], pred, proba, n_classes)})
+    return pd.DataFrame(rows)
+
+
+def corrected_ttest(scores_a, scores_b, n_train, n_test):
+    """Corrected resampled t-test of Nadeau & Bengio (2003) for k-fold CV scores.
+
+    The ordinary paired t-test treats the k fold scores as independent, but the
+    training sets overlap, so its variance is too small and it finds
+    'significant' differences too easily. The correction inflates the variance
+    by the factor (1/k + n_test/n_train). Returns (mean difference, t, p).
+    """
+    d = np.asarray(scores_a) - np.asarray(scores_b)
+    k = len(d)
+    var = d.var(ddof=1)
+    if var == 0:
+        return d.mean(), np.nan, np.nan
+    t = d.mean() / np.sqrt((1 / k + n_test / n_train) * var)
+    p = 2 * stats.t.sf(abs(t), df=k - 1)
+    return d.mean(), t, p
+
+
+def holm(pvalues):
+    """Holm-Bonferroni adjustment for multiple comparisons (step-down).
+
+    Controls the family-wise error rate: the probability of at least one false
+    'significant' result among all the tests in the family.
+    """
+    p = np.asarray(pvalues, dtype=float)
+    order = np.argsort(p)
+    adj = np.empty_like(p)
+    running = 0.0
+    for rank, i in enumerate(order):
+        running = max(running, (len(p) - rank) * p[i])
+        adj[i] = min(1.0, running)
+    return adj
+
+
+def without_feature(best, feature="LogRescuerCount"):
+    """Same tuned pipelines, with one numeric feature removed from the preprocessor."""
+    numeric = [c for c in NUMERIC if c != feature]
+    return {n: clone(est).set_params(prep=make_preprocessor(numeric=numeric))
+            for n, est in best.items()}
+
+
+def specialised_same_folds(X, targets, groups, is_dog, best_by_task, cv=CV):
+    """Cat/dog comparison on IDENTICAL test pets, folds and metric computation.
+
+    For every fold of the general cross-validation:
+      * the general model is tuned (grid search, grouped inner folds) and
+        trained on ALL pets of the training part;
+      * one model per species is tuned and trained in the same way on that
+        species' pets of the same training part;
+      * both predict the same test pets of that species.
+    Both are therefore tuned inside the fold, on training pets only, so neither
+    benefits from hyper-parameters chosen with the test fold. Metrics are then
+    computed in the same way for both (per fold, then averaged).
+    best_by_task is kept in the signature for backward compatibility; it only
+    supplies the model names.
+    """
+    bin_no_type = [b for b in BINARY if b != "Type"]
+    rows = []
+    for tname, y in targets.items():
+        n_classes = len(np.unique(y))
+        for k, (tr, te) in enumerate(cv.split(X, y, groups)):
+            for name in best_by_task[tname]:
+                clf, grid = MODELS[name]
+                inner_g = _SGKF(n_splits=3, shuffle=True, random_state=SEED + k)
+                general = GridSearchCV(Pipeline([("prep", make_preprocessor()), ("clf", clone(clf))]),
+                                       grid, scoring="f1_macro", cv=inner_g, n_jobs=1)
+                general.fit(X.iloc[tr], y[tr], groups=groups[tr])
+                for species, mask in [("Dogs", is_dog), ("Cats", ~is_dog)]:
+                    tr_s, te_s = tr[mask[tr]], te[mask[te]]
+                    inner = _SGKF(n_splits=3, shuffle=True, random_state=SEED + k)
+                    gs = GridSearchCV(Pipeline([("prep", make_preprocessor(bin_no_type)),
+                                                ("clf", clone(clf))]), grid,
+                                      scoring="f1_macro", cv=inner, n_jobs=1)
+                    gs.fit(X.iloc[tr_s], y[tr_s], groups=groups[tr_s])
+                    g = fold_metrics(y[te_s], general.predict(X.iloc[te_s]),
+                                     general.predict_proba(X.iloc[te_s]), n_classes)
+                    s = fold_metrics(y[te_s], gs.predict(X.iloc[te_s]),
+                                     gs.predict_proba(X.iloc[te_s]), n_classes)
+                    key = "roc_auc" if tname == TASK_BIN else "qwk"
+                    rows.append({"task": tname, "species": species, "model": name, "fold": k + 1,
+                                 "F1 general": g["f1_macro"], "F1 specialised": s["f1_macro"],
+                                 f"{key} general": g[key], f"{key} specialised": s[key]})
+    out = pd.DataFrame(rows)
+    out["Δ F1"] = out["F1 specialised"] - out["F1 general"]
+    return out

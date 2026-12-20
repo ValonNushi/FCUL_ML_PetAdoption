@@ -261,7 +261,9 @@ def engineer(df):
     Design choices (discussed in section 0.3 of the notebook):
       * skewed counts -> log1p, so a few extreme values do not dominate;
       * rare categories -> grouped as "other" (0), to avoid one-hot columns
-        holding a handful of pets;
+        holding a handful of pets. The most frequent breeds/states are chosen
+        on the whole table, outside the CV pipeline; section 1.1 of the notebook
+        checks that every training fold would have chosen the same ones;
       * binary flags for effects seen in the exploration (free, video, name...).
     """
     out = pd.DataFrame(index=df.index)
@@ -294,8 +296,11 @@ def engineer(df):
     out["LogDescLength"] = np.log1p(df.Description.str.len())
     out["DescWords"] = df.Description.str.split().str.len()
 
-    # --- the rescuer: how many pets this rescuer listed. It uses no target
-    # information and is known when the pet is listed, so it is not leakage.
+    # --- the rescuer: retrospective count of the rescuer's listings in the whole
+    # dataset. It uses no target information, but it may include listings posted
+    # AFTER the current pet (the data have no dates), so it is only legitimate
+    # where a rescuer's total activity is known at prediction time. Section 1.2.5
+    # of the notebook measures how much the models depend on it (ablation).
     out["LogRescuerCount"] = np.log1p(df.RescuerID.map(df.RescuerID.value_counts()))
     return out
 

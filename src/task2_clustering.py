@@ -193,7 +193,7 @@ def fit_gmm(Z, k):
 def cluster_profiles(X, labels, y):
     """Mean of every feature per cluster, cluster size, and speed distribution."""
     prof = X.groupby(labels).mean()
-    prof["n pets"] = np.bincount(labels)
+    prof["n pets"] = pd.Series(labels).value_counts().reindex(prof.index).to_numpy()
     speed = pd.crosstab(labels, y, normalize="index")
     speed.columns = [f"speed {c}" for c in speed.columns]
     speed["fast (0-1)"] = pd.Series(y <= 1).groupby(labels).mean().to_numpy()
@@ -215,7 +215,7 @@ def association_test(labels, y):
 # 6. Part 2 - rescuer segmentation
 # =============================================================================
 RESCUER_FEATURES = ["LogListings", "ShareCats", "MeanLogAge", "LogMeanPhotos", "ShareFree",
-                    "SharePureBreed", "ShareVaccinated", "ShareNamed", "LogMeanDescLength",
+                    "ShareIdentifiedBreed", "ShareVaccinated", "ShareWithName", "LogMeanDescLength",
                     "ShareGroups"]
 
 
@@ -230,6 +230,8 @@ def build_rescuer_matrix(pets_clean):
         Cat=(pets_clean.Type == 2).astype(int),
         LogAge=np.log1p(pets_clean.Age),
         Free=(pets_clean.Fee == 0).astype(int),
+        # "Identified breed": primary breed is not the code 307 (Mixed Breed). Unlike
+        # IsMixedBreed in Task 1 it ignores Breed2, so it is NOT a pure-breed flag.
         Pure=(pets_clean.Breed1 != 307).astype(int),
         Vacc=(pets_clean.Vaccinated == 1).astype(int),
         IsGroup=(pets_clean.Quantity > 1).astype(int))
@@ -240,9 +242,9 @@ def build_rescuer_matrix(pets_clean):
         "MeanLogAge": g.LogAge.mean(),
         "LogMeanPhotos": np.log1p(g.PhotoAmt.mean()),
         "ShareFree": g.Free.mean(),
-        "SharePureBreed": g.Pure.mean(),
+        "ShareIdentifiedBreed": g.Pure.mean(),            # primary breed not coded "Mixed Breed"
         "ShareVaccinated": g.Vacc.mean(),
-        "ShareNamed": g.HasName.mean(),
+        "ShareWithName": g.HasName.mean(),
         "LogMeanDescLength": np.log1p(g.DescLength.mean()),
         "ShareGroups": g.IsGroup.mean(),
     })
@@ -330,3 +332,41 @@ def plot_pca(Z, labels, y, names=None, title="", n_points=4000):
     fig.suptitle(title, y=1.02)
     plt.show()
     return ev
+
+
+# =============================================================================
+# 8. Additional checks added after the internal review
+# =============================================================================
+def subsample_stability(Z, k, n_runs=20, frac=0.8):
+    """How stable is the K-Means partition on new samples?
+
+    K-Means is refitted on n_runs random subsamples (80 % of the pets each);
+    every refit is compared, on the pets it saw, with the partition obtained
+    on all pets (ARI). Values close to 1 mean the same groups come back.
+    """
+    full = fit_kmeans(Z, k)
+    rng = np.random.RandomState(SEED)
+    aris = []
+    for _ in range(n_runs):
+        idx = rng.choice(len(Z), int(frac * len(Z)), replace=False)
+        sub = KMeans(k, n_init=10, random_state=int(rng.randint(1_000_000))).fit_predict(Z[idx])
+        aris.append(adjusted_rand_score(full[idx], sub))
+    return np.array(aris)
+
+
+def one_pet_per_rescuer_test(labels, y, rescuer_ids, n_draws=200):
+    """Chi-square test that respects the dependence between pets of one rescuer.
+
+    The plain chi-square test assumes independent pets, but pets of the same
+    rescuer are not independent. Here each draw keeps ONE random pet per
+    rescuer (so the pets are independent at rescuer level), and the test is
+    repeated n_draws times. Returns Cramer's V and p-values of all draws.
+    """
+    df = pd.DataFrame({"lab": np.asarray(labels), "y": np.asarray(y), "r": np.asarray(rescuer_ids)})
+    rng = np.random.RandomState(SEED)
+    vs, ps = [], []
+    for _ in range(n_draws):
+        pick = df.groupby("r").sample(n=1, random_state=int(rng.randint(1_000_000)))
+        a = association_test(pick.lab.to_numpy(), pick.y.to_numpy())
+        vs.append(a["cramers_v"]); ps.append(a["p_value"])
+    return np.array(vs), np.array(ps), len(pick)

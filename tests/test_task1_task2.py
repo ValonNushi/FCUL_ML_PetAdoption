@@ -87,3 +87,46 @@ def test_external_metrics_sanity():
     assert perfect["ARI"] == pytest.approx(1) and perfect["NMI"] == pytest.approx(1)
     rnd = t2.random_baseline(y, 4)
     assert abs(rnd["ARI"]) < 0.05
+
+
+# ----------------------------------------------------------------------------- review checks
+def test_corrected_ttest_is_more_conservative_than_plain():
+    from scipy import stats
+    a = np.array([0.70, 0.68, 0.72, 0.69, 0.71])
+    b = np.array([0.69, 0.66, 0.71, 0.69, 0.69])
+    diff, t, p = t1.corrected_ttest(a, b, n_train=12000, n_test=3000)
+    p_plain = stats.ttest_rel(a, b).pvalue
+    assert diff == pytest.approx(0.012)
+    assert p > p_plain                     # the correction widens the variance
+
+
+def test_without_feature_removes_only_that_column(data):
+    _, features, _, _ = data
+    est = {"Logistic Regression": t1.MODELS["Logistic Regression"][0]}
+    from sklearn.pipeline import Pipeline
+    best = {"Logistic Regression": Pipeline([("prep", t0.make_preprocessor()), ("clf", est["Logistic Regression"])])}
+    p = t1.without_feature(best)["Logistic Regression"].named_steps["prep"].fit(features)
+    names = [n.split("__", 1)[1] for n in p.get_feature_names_out()]
+    assert "LogRescuerCount" not in names and len(names) == 54
+
+
+def test_one_pet_per_rescuer_draws_are_independent_of_rescuer(data):
+    pets_clean, features, _, _ = data
+    X, y = t2.build_pet_matrix(pets_clean, features)
+    lab = t2.fit_kmeans(t2.standardise(X), 6)
+    resc = pets_clean.loc[pets_clean.AdoptionSpeed < 4, "RescuerID"].to_numpy()
+    v, p, n = t2.one_pet_per_rescuer_test(lab, y, resc, n_draws=3)
+    assert n == len(np.unique(resc))       # exactly one pet per rescuer
+    assert ((v >= 0) & (v <= 1)).all()
+
+
+def test_holm_matches_hand_computation():
+    adj = t1.holm([0.01, 0.04, 0.03, 0.20])
+    assert np.allclose(adj, [0.04, 0.09, 0.09, 0.20])
+
+
+def test_cluster_profiles_accepts_non_consecutive_labels():
+    import pandas as pd
+    X = pd.DataFrame({"a": [1.0, 2.0, 3.0, 4.0]})
+    prof, speed = t2.cluster_profiles(X, np.array([0, 2, 2, 0]), np.array([0, 1, 2, 3]))
+    assert prof["n pets"].tolist() == [2, 2]
